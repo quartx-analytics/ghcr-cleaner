@@ -1,16 +1,13 @@
 name: 'Buildplan GHCR Cleaner'
 author: 'buildplan'
-description: 'Delete containers on github container registry without tags'
+description: 'Delete truly untagged and old container image versions on GitHub Container Registry safely'
 branding:
   icon: 'trash-2'
   color: 'blue'
 inputs:
   token:
     description: >
-      Personal access token (PAT) used to fetch the repository. The PAT is configured
-      with the local git config, which enables your scripts to run authenticated git
-      commands. The post-job step removes the PAT.
-      needs delete:packages permissions
+      GitHub Personal Access Token (PAT) with read:packages and delete:packages permissions.
     required: true
   repository-owner:
     description: "The repository owner name."
@@ -25,7 +22,7 @@ inputs:
     required: false
     default: ""
   owner-type:
-    description : "Owner type (org or user)."
+    description: "Owner type (org or user)."
     required: true
     options:
       - org
@@ -34,6 +31,10 @@ inputs:
     description: "Delete package versions that have no tags and are not a dependency of other tags."
     required: false
     default: true
+  min-age:
+    description: "Minimum age before untagged image versions are eligible for deletion (e.g. 30m, 1h, 7d, or 0 to disable). Protects in-flight multi-arch builds."
+    required: false
+    default: "1h"
   keep-at-most:
     description: "Keep at most the given amount of image versions. Only applies to tagged image versions."
     required: false
@@ -64,23 +65,44 @@ runs:
         python-version: '3.14'
 
     - name: Install dependencies
-      run: pip install -r ${{ github.action_path }}/requirements.txt
       shell: bash
+      run: pip install --no-cache-dir -r "${GITHUB_ACTION_PATH}/requirements.txt"
 
     - name: Run registry cleaner
       id: run-cleaner
       shell: bash
+      env:
+        GHCR_TOKEN: ${{ inputs.token }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_REPO_OWNER: ${{ inputs.repository-owner }}
+        INPUT_REPO_NAME: ${{ inputs.repository-name }}
+        INPUT_PACKAGE_NAME: ${{ inputs.package-name }}
+        INPUT_OWNER_TYPE: ${{ inputs.owner-type }}
+        INPUT_DELETE_UNTAGGED: ${{ inputs.delete-untagged }}
+        INPUT_MIN_AGE: ${{ inputs.min-age }}
+        INPUT_KEEP_AT_MOST: ${{ inputs.keep-at-most }}
+        INPUT_FILTER_TAGS: ${{ inputs.filter-tags }}
+        INPUT_SKIP_TAGS: ${{ inputs.skip-tags }}
       run: |
-        args="--token ${{ inputs.token }} "
-        args+="--dry-run ${{ inputs.dry-run }} "
-        args+="--repo-owner ${{ inputs.repository-owner }} "
-        args+="--repo-name ${{ inputs.repository-name }} "
-        args+="--package-name ${{ inputs.package-name }} "
-        args+="--owner-type ${{ inputs.owner-type }} "
-        args+="--delete-untagged ${{ inputs.delete-untagged }} "
-        args+="--keep-at-most ${{ inputs.keep-at-most }} "
-        args+="--filter-tags ${{ inputs.filter-tags }} "
-        args+="--skip-tags ${{ inputs.skip-tags }} "
-        
-        echo "args: $args"
-        python ${{ github.action_path }}/action.py $args
+        args=(
+          --dry-run "$INPUT_DRY_RUN"
+          --repo-owner "$INPUT_REPO_OWNER"
+          --owner-type "$INPUT_OWNER_TYPE"
+          --delete-untagged "$INPUT_DELETE_UNTAGGED"
+          --min-age "$INPUT_MIN_AGE"
+          --keep-at-most "$INPUT_KEEP_AT_MOST"
+        )
+        if [ -n "$INPUT_REPO_NAME" ]; then
+          args+=(--repo-name "$INPUT_REPO_NAME")
+        fi
+        if [ -n "$INPUT_PACKAGE_NAME" ]; then
+          args+=(--package-name "$INPUT_PACKAGE_NAME")
+        fi
+        if [ -n "$INPUT_FILTER_TAGS" ]; then
+          args+=(--filter-tags "$INPUT_FILTER_TAGS")
+        fi
+        if [ -n "$INPUT_SKIP_TAGS" ]; then
+          args+=(--skip-tags "$INPUT_SKIP_TAGS")
+        fi
+
+        python "${GITHUB_ACTION_PATH}/action.py" "${args[@]}"
